@@ -79,7 +79,9 @@ final class TerminalRowCache {
             final TerminalRow line = screen.allocateFullLineIfNecessary(screen.externalToInternalRow(row));
 
             final RenderNode node = mNodes[i];
-            if (!mValid[i] || !sameRow(i, line, columns, cursorX, selx1, selx2, flags)) {
+            // hasDisplayList() is false when Android dropped the recording (screen off, memory
+            // trim, window hidden): then the row must be drawn again even if it did not change.
+            if (!mValid[i] || !node.hasDisplayList() || !sameRow(i, line, columns, cursorX, selx1, selx2, flags)) {
                 mValid[i] = saveRow(i, line, columns, cursorX, selx1, selx2, flags);
                 // The row draws a little below its own line (text descent), so the node is two
                 // lines tall and does not clip; drawing is identical to a full-screen render.
