@@ -36,6 +36,8 @@ jobs:
           export TERMUX_APK_VERSION_TAG="$APK_VERSION_TAG"
           export TERMUX_PACKAGE_VARIANT="apt-android-7"
           export TERMUX_SPLIT_APKS_FOR_RELEASE_BUILDS="1"
+          # Release builds compile the native bootstrap blob before Java, so fetch the bootstraps first.
+          ./gradlew downloadBootstraps || exit_on_error "Bootstrap download failed."
           ./gradlew assembleRelease || exit_on_error "Build failed."
 
           test -f "$APK_DIR_PATH/${APK_BASENAME_PREFIX}_arm64-v8a.apk" || exit_on_error "No arm64-v8a APK. Files: $(ls "$APK_DIR_PATH")"
