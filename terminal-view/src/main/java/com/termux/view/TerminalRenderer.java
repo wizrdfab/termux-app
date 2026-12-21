@@ -344,9 +344,10 @@ public final class TerminalRenderer {
                 int blue = (0xFF & foreColor);
                 // Dim color handling used by libvte which in turn took it from xterm
                 // (https://bug735245.bugzilla-attachments.gnome.org/attachment.cgi?id=284267):
-                red = red * 2 / 3;
-                green = green * 2 / 3;
-                blue = blue * 2 / 3;
+                // Dim at 85% (upstream: 2/3), so faded text stays easy to read.
+                red = red * 85 / 100;
+                green = green * 85 / 100;
+                blue = blue * 85 / 100;
                 foreColor = 0xFF000000 + (red << 16) + (green << 8) + blue;
             }
 
