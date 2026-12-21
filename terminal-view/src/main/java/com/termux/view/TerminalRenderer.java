@@ -60,6 +60,13 @@ public final class TerminalRenderer {
 
     private final float[] asciiMeasures = new float[127];
 
+    /** Paint used only to measure glyph widths (never changed by drawing), so cached widths stay exact. */
+    private final Paint mMeasurePaint = new Paint();
+    /** Cache of measured widths of non-ASCII code points: open addressing, key -1 = empty. */
+    private int[] mWidthCacheKeys = newWidthCacheKeys(256);
+    private float[] mWidthCacheValues = new float[256];
+    private int mWidthCacheSize = 0;
+
     public TerminalRenderer(int textSize, Typeface typeface) {
         mTextSize = textSize;
         mTypeface = typeface;
@@ -67,6 +74,10 @@ public final class TerminalRenderer {
         mTextPaint.setTypeface(typeface);
         mTextPaint.setAntiAlias(true);
         mTextPaint.setTextSize(textSize);
+
+        mMeasurePaint.setTypeface(typeface);
+        mMeasurePaint.setAntiAlias(true);
+        mMeasurePaint.setTextSize(textSize);
 
         mFontLineSpacing = (int) Math.ceil(mTextPaint.getFontSpacing());
         mFontAscent = (int) Math.ceil(mTextPaint.ascent());
@@ -86,8 +97,20 @@ public final class TerminalRenderer {
     /** Render the terminal to a canvas with at a specified row scroll, and an optional rectangular selection. */
     public final void render(TerminalEmulator mEmulator, Canvas canvas, int topRow,
                              int selectionY1, int selectionY2, int selectionX1, int selectionX2) {
+        renderRows(mEmulator, canvas, topRow, topRow, topRow + mEmulator.mRows,
+            selectionY1, selectionY2, selectionX1, selectionX2, true);
+    }
+
+    /**
+     * Draw the screen rows [fromRow, toRow) at the positions they have when topRow is the first
+     * row of the view. Used by {@link #render} for the whole screen and by {@link TerminalRowCache}
+     * for one row at a time (with topRow == fromRow, so the row is drawn as if it were the first).
+     */
+    final void renderRows(TerminalEmulator mEmulator, Canvas canvas, int topRow, int fromRow, int toRow,
+                          int selectionY1, int selectionY2, int selectionX1, int selectionX2,
+                          boolean drawReverseVideoBackground) {
         final boolean reverseVideo = mEmulator.isReverseVideo();
-        final int endRow = topRow + mEmulator.mRows;
+        final int endRow = toRow;
         final int columns = mEmulator.mColumns;
         final int cursorCol = mEmulator.getCursorCol();
         final int cursorRow = mEmulator.getCursorRow();
@@ -96,11 +119,11 @@ public final class TerminalRenderer {
         final int[] palette = mEmulator.mColors.mCurrentColors;
         final int cursorShape = mEmulator.getCursorStyle();
 
-        if (reverseVideo)
+        if (reverseVideo && drawReverseVideoBackground)
             canvas.drawColor(palette[TextStyle.COLOR_INDEX_FOREGROUND], PorterDuff.Mode.SRC);
 
-        float heightOffset = mFontLineSpacingAndAscent;
-        for (int row = topRow; row < endRow; row++) {
+        float heightOffset = mFontLineSpacingAndAscent + (fromRow - topRow) * mFontLineSpacing;
+        for (int row = fromRow; row < endRow; row++) {
             heightOffset += mFontLineSpacing;
 
             final int cursorX = (row == cursorRow && cursorVisible) ? cursorCol : -1;
@@ -216,8 +239,8 @@ public final class TerminalRenderer {
                 // This could happen for some fonts which are not truly monospace, or for more exotic characters such as
                 // smileys which android font renders as wide.
                 // If this is detected, we draw this code point scaled to match what wcwidth() expects.
-                final float measuredCodePointWidth = (codePoint < asciiMeasures.length) ? asciiMeasures[codePoint] : mTextPaint.measureText(line,
-                    currentCharIndex, charsForCodePoint);
+                final float measuredCodePointWidth = (codePoint < asciiMeasures.length) ? asciiMeasures[codePoint] :
+                    measureCodePoint(line, currentCharIndex, charsForCodePoint, codePoint);
                 final boolean fontWidthMismatch = Math.abs(measuredCodePointWidth / mFontWidth - codePointWcWidth) > 0.01;
 
                 if (style != lastRunStyle || insideCursor != lastRunInsideCursor || insideSelection != lastRunInsideSelection || fontWidthMismatch || lastRunFontWidthMismatch) {
@@ -344,6 +367,45 @@ public final class TerminalRenderer {
         if (savedMatrix) canvas.restore();
     }
 
+
+    private static int[] newWidthCacheKeys(int size) {
+        int[] keys = new int[size];
+        java.util.Arrays.fill(keys, -1);
+        return keys;
+    }
+
+    /** Width of one code point as Paint measures it, remembered per renderer (same font and size). */
+    private float measureCodePoint(char[] line, int index, int chars, int codePoint) {
+        int mask = mWidthCacheKeys.length - 1;
+        int slot = (codePoint * 0x9E3779B1) >>> 16 & mask;
+        while (true) {
+            int key = mWidthCacheKeys[slot];
+            if (key == codePoint) return mWidthCacheValues[slot];
+            if (key == -1) break;
+            slot = (slot + 1) & mask;
+        }
+        float width = mMeasurePaint.measureText(line, index, chars);
+        if ((mWidthCacheSize + 1) * 2 > mWidthCacheKeys.length) {
+            int[] oldKeys = mWidthCacheKeys;
+            float[] oldValues = mWidthCacheValues;
+            mWidthCacheKeys = newWidthCacheKeys(oldKeys.length * 2);
+            mWidthCacheValues = new float[oldKeys.length * 2];
+            mWidthCacheSize = 0;
+            for (int i = 0; i < oldKeys.length; i++)
+                if (oldKeys[i] != -1) putWidth(oldKeys[i], oldValues[i]);
+        }
+        putWidth(codePoint, width);
+        return width;
+    }
+
+    private void putWidth(int codePoint, float width) {
+        int mask = mWidthCacheKeys.length - 1;
+        int slot = (codePoint * 0x9E3779B1) >>> 16 & mask;
+        while (mWidthCacheKeys[slot] != -1) slot = (slot + 1) & mask;
+        mWidthCacheKeys[slot] = codePoint;
+        mWidthCacheValues[slot] = width;
+        mWidthCacheSize++;
+    }
 
     private static int advanceToNextCodePointIndex(char[] line, int charsUsedInLine, int currentCharIndex) {
         int charsForCodePoint = Character.isHighSurrogate(line[currentCharIndex]) ? 2 : 1;

@@ -54,6 +54,8 @@ public final class TerminalView extends View {
     public TerminalEmulator mEmulator;
 
     public TerminalRenderer mRenderer;
+    /** Per-row display lists (API 29+, hardware-accelerated drawing): unchanged rows are not re-drawn. */
+    private TerminalRowCache mRowCache;
 
     public TerminalViewClient mClient;
 
@@ -1029,7 +1031,12 @@ public final class TerminalView extends View {
                 mTextSelectionCursorController.getSelectors(sel);
             }
 
-            mRenderer.render(mEmulator, canvas, mTopRow, sel[0], sel[1], sel[2], sel[3]);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && canvas.isHardwareAccelerated()) {
+                if (mRowCache == null) mRowCache = new TerminalRowCache();
+                mRowCache.draw(mRenderer, mEmulator, canvas, mTopRow, getWidth(), sel[0], sel[1], sel[2], sel[3]);
+            } else {
+                mRenderer.render(mEmulator, canvas, mTopRow, sel[0], sel[1], sel[2], sel[3]);
+            }
 
             // render the text selection handles
             renderTextSelection();
@@ -1462,6 +1469,10 @@ public final class TerminalView extends View {
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
+        if (mRowCache != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            mRowCache.release();
+            mRowCache = null;
+        }
 
         if (mTextSelectionCursorController != null) {
             // Might solve the following exception
