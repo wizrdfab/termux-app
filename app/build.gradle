@@ -88,9 +88,11 @@ android {
 
     buildTypes {
         release {
-            minifyEnabled true
+            minifyEnabled false
             shrinkResources false // Reproducible builds
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            // Same public test key as the GitHub debug builds, so this installs as an update over them.
+            signingConfig signingConfigs.debug
         }
 
         debug {
